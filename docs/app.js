@@ -44,10 +44,22 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const urlOk = u => /^https?:\/\//i.test(u||"") ? u : "";
 const slug = s => (s||"lugar").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40) || "lugar";
 const preco = n => ["","$","$$","$$$","$$$$"][n] || "";
-const situacao = l => l.status === "fui" ? "fui" : (l.post ? "quero" : "esperando");
+/* Marcações de cada pessoa: quem edita salva no banco (aparece para todos);
+   quem só visita salva neste aparelho (só ela vê). */
+const CHAVE_MEUS = "hpv-meus-lugares";
+let meus = {};
+try { meus = JSON.parse(localStorage.getItem(CHAVE_MEUS) || "{}") || {}; } catch(_){ meus = {}; }
+function guardarMeus(){ try { localStorage.setItem(CHAVE_MEUS, JSON.stringify(meus)); } catch(_){} }
+function marca(l){
+  if (st.podeEditar) return { fav: !!l.favorito, fui: l.status === "fui", nota: l.visita?.nota, comentario: l.visita?.comentario, data: l.visita?.data };
+  return meus[l.id] || {};
+}
+const situacao = l => marca(l).fui ? "fui" : (l.post ? "quero" : "esperando");
+const CORACAO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
 const rotuloSit = { quero:"quero ir", fui:"já fui", esperando:"esperando pesquisa" };
 const gmaps = l => "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent([l.nome, l.endereco || l.bairro, "São Paulo"].filter(Boolean).join(", "));
-const dataBR = s => { if(!s) return ""; const d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString("pt-BR",{day:"2-digit",month:"short",year:"numeric"}); };
+const hojeLocal = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
+const dataBR = s => { if(!s) return ""; const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s); const d = m ? new Date(+m[1], +m[2]-1, +m[3]) : new Date(s); return isNaN(d) ? s : d.toLocaleDateString("pt-BR",{day:"2-digit",month:"short",year:"numeric"}); };
 const temPonto = l => typeof l.lat === "number" && typeof l.lng === "number";
 function distKm(a, b){ const R = 6371, r = x => x * Math.PI / 180; const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
   const h = Math.sin(dLat/2)**2 + Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dLng/2)**2; return 2 * R * Math.asin(Math.sqrt(h)); }
@@ -76,9 +88,9 @@ const escuro = () => matchMedia("(prefers-color-scheme: dark)").matches;
 function paleta(){
   return escuro()
     ? { fundo:"#1B1511", uso:"#201914", parque:"#212616", agua:"#141A1A", predio:"#251D17", rua:"#33291F", ruaMaior:"#46382A", trilho:"#3A2F25", rotulo:"#A8957A", halo:"#1B1511", limite:"#4A3B2D",
-        quero:"#D69A4A", fui:"#A3AE78", borda:"#1B1511", grupo:"#D69A4A", grupoTexto:"#1B1511" }
+        quero:"#D69A4A", fui:"#A3AE78", fav:"#E0705A", borda:"#1B1511", grupo:"#D69A4A", grupoTexto:"#1B1511" }
     : { fundo:"#EDE3D1", uso:"#E7DCC8", parque:"#DADDBF", agua:"#C7D2CB", predio:"#E3D6C0", rua:"#FAF4E8", ruaMaior:"#F6E7C9", trilho:"#D2C2A5", rotulo:"#6E5B45", halo:"#EDE3D1", limite:"#C8B391",
-        quero:"#9E5F1F", fui:"#56622F", borda:"#FAF4E8", grupo:"#9E5F1F", grupoTexto:"#FAF4E8" };
+        quero:"#9E5F1F", fui:"#56622F", fav:"#B23A2A", borda:"#FAF4E8", grupo:"#9E5F1F", grupoTexto:"#FAF4E8" };
 }
 function pintarEstilo(estilo){
   const c = paleta();
@@ -120,7 +132,7 @@ async function iniciarMapa(){
 }
 function dadosMapa(){
   return { type:"FeatureCollection", features: visiveis().filter(temPonto).map(l => ({ type:"Feature", geometry:{ type:"Point", coordinates:[l.lng, l.lat] },
-    properties:{ id:l.id, nome:l.nome, sit: situacao(l) === "fui" ? "fui" : "quero", sub:[l.tipo, l.bairro].filter(Boolean).join(" · ") } })) };
+    properties:{ id:l.id, nome:l.nome, sit: situacao(l) === "fui" ? "fui" : "quero", fav: marca(l).fav ? 1 : 0, sub:[l.tipo, l.bairro].filter(Boolean).join(" · ") } })) };
 }
 function montarCamadas(){
   const c = paleta();
@@ -134,7 +146,7 @@ function montarCamadas(){
   mapa.addLayer({ id:"ativo", type:"circle", source:"lugares", filter:["==",["get","id"], st.aberto || ""],
     paint:{ "circle-radius": 13, "circle-color":"transparent", "circle-stroke-color": c.quero, "circle-stroke-width": 2, "circle-stroke-opacity": .6 } });
   mapa.addLayer({ id:"pontos", type:"circle", source:"lugares", filter:["!",["has","point_count"]],
-    paint:{ "circle-color":["match",["get","sit"],"fui", c.fui, c.quero], "circle-stroke-color": c.borda, "circle-stroke-width": 2,
+    paint:{ "circle-color":["match",["get","sit"],"fui", c.fui, c.quero], "circle-stroke-color":["case",["==",["get","fav"],1], c.fav, c.borda], "circle-stroke-width":["case",["==",["get","fav"],1], 3.5, 2],
       "circle-radius":["interpolate",["linear"],["zoom"], 10, 4.5, 14, 7, 17, 9] } });
   mapa.addLayer({ id:"nomes", type:"symbol", source:"lugares", filter:["!",["has","point_count"]], minzoom:14.5,
     layout:{ "text-field":["get","nome"], "text-font":["Noto Sans Bold"], "text-size":12, "text-offset":[0, 1.1], "text-anchor":"top", "text-optional":true },
@@ -186,6 +198,7 @@ function visiveis(){
     const s = situacao(l);
     if (st.filtro === "quero" && s === "fui") return false;
     if (st.filtro === "fui" && s !== "fui") return false;
+    if (st.filtro === "fav" && !marca(l).fav) return false;
     if (st.grupo && grupoDe(l) !== st.grupo) return false;
     if (q && ![l.nome,l.bairro,l.tipo,l.endereco,l.post?.linhafina].join(" ").toLowerCase().includes(q)) return false;
     return true;
@@ -215,6 +228,24 @@ async function salvar(id, dados, mudar){
   if (error){ st.aviso = /row-level|permission|JWT/i.test(error.message) ? "Para mudar a lista é preciso entrar com o e-mail de quem edita." : "Não deu para salvar agora. Tente de novo em instantes."; render(); return false; }
   st.aviso = ""; await carregar(); return true;
 }
+/* Favoritar e marcar visita: no banco para quem edita, no aparelho para quem visita. */
+async function favoritar(l){
+  if (st.podeEditar){
+    const { error } = await sb.from(TABELA).update({ favorito: !l.favorito }).eq("id", l.id);
+    if (error){ avisar(/favorito/.test(error.message) ? "Falta rodar o favoritos.sql no Supabase" : "Não deu para salvar agora"); return; }
+    await carregar(); avisar(!l.favorito ? "Guardado nos favoritos" : "Saiu dos favoritos"); return;
+  }
+  const m = meus[l.id] = Object.assign({}, meus[l.id]); m.fav = !m.fav; guardarMeus(); render();
+  avisar(m.fav ? "Guardado nos seus favoritos" : "Saiu dos seus favoritos");
+}
+async function guardarVisita(l, visita){
+  if (st.podeEditar) return salvar(l.id, { status:"fui", visita }, true);
+  meus[l.id] = Object.assign({}, meus[l.id], { fui:true }, visita); guardarMeus(); return true;
+}
+async function desmarcarVisita(l){
+  if (st.podeEditar) return salvar(l.id, { status:"quero" }, true);
+  const m = meus[l.id] = Object.assign({}, meus[l.id]); m.fui = false; delete m.nota; delete m.comentario; delete m.data; guardarMeus(); render(); return true;
+}
 async function verEditor(){
   st.podeEditar = false;
   if (!st.sessao) return;
@@ -232,12 +263,13 @@ function telaLista(){
   const t = todos();
   const nFui = t.filter(x => situacao(x) === "fui").length;
   const nEsp = t.filter(x => situacao(x) === "esperando").length;
+  const nFav = t.filter(x => marca(x).fav).length;
   const contaGrupo = {}; t.forEach(x => { const g = grupoDe(x); contaGrupo[g] = (contaGrupo[g]||0) + 1; });
   const grupos = GRUPOS.map(g => g[0]).concat("Outros").filter(g => contaGrupo[g]);
   const vis = visiveis();
   let h = `<header class="topo"><div><h1>Histórias por viver</h1>
     <p class="sub">Restaurantes, bares e cafés de São Paulo que ainda vão virar história.</p>
-    <div class="contagem"><i style="background:var(--accent)"></i>${t.length - nFui} para ir &nbsp; <i style="background:var(--moss)"></i>${nFui} visitados${nEsp ? ` &nbsp; ${nEsp} esperando pesquisa` : ""}</div></div>
+    <div class="contagem"><i style="background:var(--accent)"></i>${t.length - nFui} para ir &nbsp; <i style="background:var(--moss)"></i>${nFui} visitados &nbsp; <i style="background:var(--fav)"></i>${nFav} favoritos${nEsp ? ` &nbsp; ${nEsp} esperando pesquisa` : ""}</div></div>
     ${st.podeEditar && !st.form ? `<button class="btn prim" id="b-novo">Anotar lugar</button>` : ""}</header>`;
   if (st.aviso) h += `<div class="aviso" role="status">${esc(st.aviso)}</div>`;
   if (st.semBanco) h += `<div class="aviso">O site ainda não está ligado ao banco de dados.</div>`;
@@ -245,7 +277,7 @@ function telaLista(){
   if (st.podeEditar && st.sugestoes.length) h += telaSugestoesRecebidas();
   if (t.length){
     h += `<div class="filtros">
-      <div class="abas" role="group" aria-label="Mostrar">${[["todos","Todos"],["quero","Quero ir"],["fui","Já fui"]].map(([k,n]) => `<button data-filtro="${k}" aria-pressed="${st.filtro===k}">${n}</button>`).join("")}</div>
+      <div class="abas" role="group" aria-label="Mostrar">${[["todos","Todos"],["quero","Quero ir"],["fui","Já fui"],["fav","Favoritos"]].map(([k,n]) => `<button data-filtro="${k}" aria-pressed="${st.filtro===k}">${n}</button>`).join("")}</div>
       <input class="busca" id="busca" type="search" placeholder="Procurar por nome, bairro ou comida" value="${esc(st.busca)}" aria-label="Procurar">
       ${grupos.length > 1 ? `<div class="grupos">${grupos.map(g => `<button data-grupo="${esc(g)}" aria-pressed="${st.grupo===g}">${esc(g)} <span>${contaGrupo[g]}</span></button>`).join("")}</div>` : ""}
       <div class="ferramentas">
@@ -297,9 +329,12 @@ function itemLista(l){
   const meta = [l.tipo, l.bairro].filter(Boolean).join(", ");
   const resumo = l.post?.linhafina || l.porque || "";
   const dist = st.ordem === "perto" && st.posicao && temPonto(l) ? `<span class="dist">${km(distKm(st.posicao, l))}</span>` : "";
-  const selo = s === "fui" ? `<span class="selo fui">já fui${l.visita?.nota ? " · " + l.visita.nota + "/5" : ""}</span>` : s === "esperando" ? `<span class="selo esperando">esperando pesquisa</span>` : "";
-  return `<li class="item" data-abrir="${esc(l.id)}" tabindex="0" role="button" aria-label="Abrir ${esc(l.nome)}">
-    <div class="linha"><h3>${esc(l.nome)}</h3><span class="pontos"></span><span class="preco">${preco(l.preco)}</span></div>
+  const m = marca(l);
+  let selo = s === "fui" ? `<span class="selo fui">já fui${m.nota ? " · " + m.nota + "/5" : ""}</span>` : s === "esperando" ? `<span class="selo esperando">esperando pesquisa</span>` : "";
+  if (!st.podeEditar && l.favorito) selo += `<span class="selo casa">favorito da casa</span>`;
+  return `<li class="item${m.fav ? " favorito" : ""}" data-abrir="${esc(l.id)}" tabindex="0" aria-label="Abrir ${esc(l.nome)}">
+    <div class="linha"><h3>${esc(l.nome)}</h3><span class="pontos"></span><span class="preco">${preco(l.preco)}</span>
+      <button class="coracao" data-fav="${esc(l.id)}" aria-pressed="${!!m.fav}" aria-label="${m.fav ? "Tirar dos favoritos" : "Guardar nos favoritos"}" title="${m.fav ? "Tirar dos favoritos" : "Guardar nos favoritos"}">${CORACAO}</button></div>
     <div class="meta">${meta ? `<span>${esc(meta)}</span>` : ""}${dist}${selo}</div>
     ${resumo ? `<p class="resumo">${esc(resumo)}</p>` : ""}</li>`;
 }
@@ -324,7 +359,10 @@ function telaPost(l){
     <div class="eyebrow"><span class="${s}">${rotuloSit[s]}</span></div>
     <h2>${esc(p.titulo || l.nome)}</h2>
     ${p.linhafina ? `<p class="fina">${esc(p.linhafina)}</p>` : ""}`;
-  if (l.visita) h += `<div class="visita"><b>Minha visita, ${esc(dataBR(l.visita.data))}${l.visita.nota ? " · " + l.visita.nota + "/5" : ""}</b>${l.visita.comentario ? `<p>${esc(l.visita.comentario)}</p>` : ""}</div>`;
+  const m = marca(l);
+  if (m.fui) h += `<div class="visita"><b>Minha visita${m.data ? ", " + esc(dataBR(m.data)) : ""}${m.nota ? " · " + m.nota + "/5" : ""}</b>${m.comentario ? `<p>${esc(m.comentario)}</p>` : ""}</div>`;
+  // Para quem só visita o site: a visita e o favorito da casa (de quem edita) aparecem como recomendação.
+  if (!st.podeEditar && (l.status === "fui" || l.favorito)) h += `<div class="visita casa"><b>${l.favorito ? "Favorito da casa" : "A casa já foi"}${l.status === "fui" && l.visita?.nota ? " · nota " + l.visita.nota + "/5" : ""}</b>${l.status === "fui" && l.visita?.comentario ? `<p>${esc(l.visita.comentario)}</p>` : ""}</div>`;
   if (fatos.length) h += `<dl class="fatos">${fatos.map(([k,v]) => `<div><dt>${k}</dt><span class="pontos"></span><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
   if (l.porque || urlOk(l.tiktok)) h += `<div class="porque"><b>Por que entrou na lista</b>${l.porque ? esc(l.porque) : ""}${urlOk(l.tiktok) ? `${l.porque ? " " : ""}<a href="${esc(urlOk(l.tiktok))}" target="_blank" rel="noopener">Ver o vídeo</a>` : ""}</div>`;
   if (!l.post) h += `<div class="esperando-box">Este lugar ainda não foi pesquisado.</div>`;
@@ -339,17 +377,20 @@ function telaPost(l){
       ? `<div class="confirma">Tirar ${esc(l.nome)} da lista? <button class="link perigo" id="b-excluir-sim">Tirar</button><button class="link" id="b-excluir-nao">Manter</button></div>`
       : `<button class="link" id="b-excluir">Tirar da lista</button>`}</div>`;
   h += `</article>`;
-  // Barra fixa no pé da tela com o "Já fui aqui" (só para quem edita).
-  if (st.podeEditar){
-    h += `<div class="barra-visita">`;
-    if (st.visitaEdit) h += `<form id="form-visita"><div class="bv-topo"><b>Como foi?</b><button class="link" type="button" id="b-vcancel">Cancelar</button></div>
-      <div class="notas" role="group" aria-label="Nota de 1 a 5">${[1,2,3,4,5].map(n => `<button type="button" data-nota="${n}" aria-pressed="${st.visitaEdit.nota===n}">${n}</button>`).join("")}</div>
-      <textarea id="v-com" maxlength="800" rows="2" aria-label="Comentário" placeholder="Comentário, se quiser: o que pediu, o que achou, se volta">${esc(st.visitaEdit.comentario||"")}</textarea>
-      <button class="btn prim cheio" type="submit">Guardar visita</button></form>`;
-    else if (s !== "fui") h += `<button class="btn prim cheio" id="b-fui">Já fui aqui</button>`;
-    else h += `<div class="bv-feito"><span>Você já foi${l.visita?.nota ? ` · nota ${l.visita.nota}/5` : ""}</span><span class="linha-acoes"><button class="link" id="b-editar-visita">Mudar a nota</button><button class="link" id="b-desfazer">Desmarcar</button></span></div>`;
+  // Barra fixa no pé da tela: favoritar e marcar a visita (para todo mundo).
+  h += `<div class="barra-visita">`;
+  if (st.visitaEdit) h += `<form id="form-visita"><div class="bv-topo"><b>Como foi?</b><button class="link" type="button" id="b-vcancel">Cancelar</button></div>
+    <div class="notas" role="group" aria-label="Nota de 1 a 5">${[1,2,3,4,5].map(n => `<button type="button" data-nota="${n}" aria-pressed="${st.visitaEdit.nota===n}">${n}</button>`).join("")}</div>
+    <textarea id="v-com" maxlength="800" rows="2" aria-label="Comentário" placeholder="Comentário, se quiser: o que pediu, o que achou, se volta">${esc(st.visitaEdit.comentario||"")}</textarea>
+    <button class="btn prim cheio" type="submit">Guardar visita</button>
+    ${st.podeEditar ? "" : `<small class="bv-nota">Fica guardado só neste aparelho.</small>`}</form>`;
+  else {
+    h += `<div class="bv-linha"><button class="btn fav-btn" id="b-fav" aria-pressed="${!!m.fav}">${CORACAO}<span>${m.fav ? "Favorito" : "Favoritar"}</span></button>`;
+    if (s !== "fui") h += `<button class="btn prim cheio" id="b-fui">Já fui aqui</button>`;
+    else h += `<div class="bv-feito"><span>Você já foi${m.nota ? ` · ${m.nota}/5` : ""}</span><span class="linha-acoes"><button class="link" id="b-editar-visita">Mudar</button><button class="link" id="b-desfazer">Desmarcar</button></span></div>`;
     h += `</div>`;
   }
+  h += `</div>`;
   return h;
 }
 
@@ -398,6 +439,7 @@ function sortear(){
 painel.addEventListener("click", async e => {
   const t = e.target.closest("button, [data-abrir]"); if (!t) return;
   const l = st.aberto && st.lugares[st.aberto];
+  if (t.dataset.fav){ const x = st.lugares[t.dataset.fav]; if (x) await favoritar(x); return; }
   if (t.dataset.abrir) return abrir(t.dataset.abrir);
   if (t.dataset.filtro){ st.filtro = t.dataset.filtro; render(); enquadrar(true); return; }
   if (t.dataset.grupo !== undefined){ st.grupo = st.grupo === t.dataset.grupo ? "" : t.dataset.grupo; render(); enquadrar(true); return; }
@@ -418,9 +460,10 @@ painel.addEventListener("click", async e => {
     case "b-sugerir": case "b-sugerir-mais": st.sugerindo = true; st.sugerido = false; render(); document.getElementById("s-nome")?.focus(); break;
     case "b-sugerir-cancelar": st.sugerindo = false; render(); break;
     case "b-fui": st.visitaEdit = { nota:0, comentario:"" }; render(); break;
-    case "b-editar-visita": st.visitaEdit = { nota: l.visita?.nota || 0, comentario: l.visita?.comentario || "", data: l.visita?.data }; render(); break;
+    case "b-editar-visita": { const m = marca(l); st.visitaEdit = { nota: m.nota || 0, comentario: m.comentario || "", data: m.data }; render(); break; }
+    case "b-fav": await favoritar(l); break;
     case "b-vcancel": st.visitaEdit = null; render(); break;
-    case "b-desfazer": await salvar(l.id, { status:"quero" }, true); break;
+    case "b-desfazer": await desmarcarVisita(l); break;
     case "b-posicionar": st.marcando = "existente"; dica.textContent = "Clique no mapa onde fica " + l.nome; dica.hidden = false; break;
     case "b-excluir": st.confirmaExcluir = true; render(); break;
     case "b-excluir-nao": st.confirmaExcluir = false; render(); break;
@@ -429,7 +472,7 @@ painel.addEventListener("click", async e => {
     case "b-sair": await sb.auth.signOut(); break;
   }
 });
-painel.addEventListener("keydown", e => { const it = e.target.closest?.("[data-abrir]"); if (it && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); abrir(it.dataset.abrir); } });
+painel.addEventListener("keydown", e => { if (e.target.closest?.("button")) return; const it = e.target.closest?.("[data-abrir]"); if (it && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); abrir(it.dataset.abrir); } });
 painel.addEventListener("input", e => { if (e.target.id === "busca"){ st.busca = e.target.value; const pos = e.target.selectionStart; render(); const b = document.getElementById("busca"); b.focus(); b.setSelectionRange(pos,pos); } });
 let rascunho = {};
 function guardarRascunho(){ ["f-nome","f-end","f-tt","f-porque"].forEach(k => { const el = document.getElementById(k); if (el) rascunho[k] = el.value; }); }
@@ -456,8 +499,8 @@ painel.addEventListener("submit", async e => {
   }
   if (e.target.id === "form-visita"){
     const l = st.lugares[st.aberto];
-    const visita = { data: st.visitaEdit.data || new Date().toISOString().slice(0,10), nota: st.visitaEdit.nota || null, comentario: v("v-com") };
-    if (await salvar(l.id, { status:"fui", visita }, true)){ st.visitaEdit = null; render(); }
+    const visita = { data: st.visitaEdit.data || hojeLocal(), nota: st.visitaEdit.nota || null, comentario: v("v-com") };
+    if (await guardarVisita(l, visita)){ st.visitaEdit = null; render(); avisar(st.podeEditar ? "Visita guardada" : "Visita guardada neste aparelho"); }
   }
 });
 

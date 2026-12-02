@@ -252,3 +252,25 @@ form.sugerir{border:0}
 @media (max-width:860px){
   .barra-visita{bottom:calc(-40px - env(safe-area-inset-bottom, 0px));margin:24px -18px calc(-40px - env(safe-area-inset-bottom, 0px));padding:12px 18px calc(14px + env(safe-area-inset-bottom, 0px))}
 }
+
+/* Favoritos */
+:root{--fav:#B23A2A}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--fav:#E0705A}}
+:root[data-theme="dark"]{--fav:#E0705A}
+.coracao{flex:none;width:30px;height:30px;margin:-6px -6px -6px 2px;border:0;background:transparent;border-radius:50%;cursor:pointer;display:grid;place-items:center;color:var(--line);transition:color .15s, transform .15s}
+.coracao svg,.fav-btn svg{width:18px;height:18px;fill:currentColor}
+.coracao:hover{color:var(--fav);transform:scale(1.12)}
+.coracao[aria-pressed="true"]{color:var(--fav)}
+.item.favorito h3::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--fav);margin-left:8px;vertical-align:middle}
+.selo.casa{color:var(--fav)}
+.visita.casa{background:color-mix(in srgb, var(--fav) 9%, var(--paper));border-left:3px solid var(--fav)}
+.visita.casa b{color:var(--fav)}
+.bv-linha{display:flex;gap:10px;align-items:center}
+.bv-linha .cheio{flex:1;width:auto}
+.bv-linha .bv-feito{flex:1}
+.fav-btn{padding:11px 14px;border-color:var(--line);color:var(--ink)}
+.fav-btn svg{color:var(--line)}
+.fav-btn:hover{background:transparent;color:var(--fav);border-color:var(--fav)}
+.fav-btn[aria-pressed="true"]{border-color:var(--fav);color:var(--fav)}
+.fav-btn[aria-pressed="true"] svg{color:var(--fav)}
+.bv-nota{color:var(--muted);font:italic 13px var(--f-text);text-align:center}
