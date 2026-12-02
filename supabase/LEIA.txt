@@ -1,0 +1,12 @@
+Arquivos do banco (Supabase) do Histórias por viver
+
+esquema-completo.sql   O banco inteiro como está hoje. Use este para montar um projeto novo do zero.
+editora.sql            Depois de criar o seu usuário, coloca você como editora.
+
+Histórico (já rodados no projeto atual, não precisam rodar de novo):
+tabela.sql, permissoes.sql, sugestoes.sql, favoritos.sql, ajustes-2026-12.sql
+
+Configurações do painel que valem para o projeto atual:
+- Authentication > Sign In / Providers: "Allow new users to sign up" desligado (só você entra).
+- Authentication > URL Configuration: Site URL e Redirect URL = https://vinimosi.github.io/historias-por-viver/
+- Aviso "Leaked Password Protection" pode ser ignorado: o login é por link no e-mail, sem senha.
