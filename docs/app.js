@@ -64,6 +64,8 @@ const temPonto = l => typeof l.lat === "number" && typeof l.lng === "number";
 function distKm(a, b){ const R = 6371, r = x => x * Math.PI / 180; const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
   const h = Math.sin(dLat/2)**2 + Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dLng/2)**2; return 2 * R * Math.asin(Math.sqrt(h)); }
 const km = d => d < 1 ? Math.round(d * 1000 / 50) * 50 + " m" : d.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " km";
+// Tempo estimado pela distância em linha reta, com folga para as curvas das ruas.
+const tempo = d => { const pe = Math.round(d * 1.3 / 4.8 * 60); if (pe <= 40) return pe + " min a pé"; return Math.max(5, Math.round(d * 1.4 / 22 * 60)) + " min de carro"; };
 function avisar(msg){ toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(avisar.t); avisar.t = setTimeout(() => toastEl.hidden = true, 2600); }
 
 const GRUPOS = [
@@ -187,6 +189,7 @@ async function cliqueMapa(e){
   const modo = st.marcando;
   st.marcando = false; dica.hidden = true;
   if (modo === "existente"){ await salvar(st.aberto, pos, true); return; }
+  if (modo === "posicao"){ definirPosicao(pos.lat, pos.lng, "mapa"); return; }
   st.novoPos = pos; render(); restaurarRascunho();
 }
 
@@ -282,9 +285,12 @@ function telaLista(){
       ${grupos.length > 1 ? `<div class="grupos">${grupos.map(g => `<button data-grupo="${esc(g)}" aria-pressed="${st.grupo===g}">${esc(g)} <span>${contaGrupo[g]}</span></button>`).join("")}</div>` : ""}
       <div class="ferramentas">
         <button class="chip" id="b-sortear">Me surpreenda</button>
-        <button class="chip" id="b-perto" aria-pressed="${st.ordem === "perto"}">${st.ordem === "perto" ? "Mais perto de você" : "Perto de mim"}</button>
+        <button class="chip" id="b-perto" aria-pressed="${st.ordem === "perto"}" ${st.buscandoLocal ? "disabled" : ""}>${st.buscandoLocal ? "Procurando você…" : st.ordem === "perto" ? "Perto de mim ✕" : "Perto de mim"}</button>
+        <button class="chip" id="b-escolher-ponto">${st.ordem === "perto" ? "Mudar o ponto" : "Escolher no mapa"}</button>
         <span class="conta-vis">${vis.length} ${vis.length === 1 ? "lugar" : "lugares"}</span>
       </div>
+      ${st.ordem === "perto" ? `<p class="perto-info">${st.origemPosicao === "mapa" ? "Distâncias a partir do ponto que você marcou no mapa." : "Distâncias a partir de onde você está agora."} Tempos estimados pela distância.</p>` : ""}
+      ${st.localErro ? `<div class="aviso-local" role="alert"><p>${esc(st.localErro)}</p><div class="linha-acoes"><button class="btn" id="b-perto-de-novo">Tentar de novo</button><button class="btn prim" id="b-escolher-ponto2">Escolher no mapa</button></div></div>` : ""}
     </div>`;
     h += vis.length ? `<ul class="lista">${vis.map(itemLista).join("")}</ul>` : `<p class="vazio">Nada por aqui com esse filtro.</p>`;
   } else if (st.carregado && !st.form){
@@ -328,7 +334,7 @@ function itemLista(l){
   const s = situacao(l);
   const meta = [l.tipo, l.bairro].filter(Boolean).join(", ");
   const resumo = l.post?.linhafina || l.porque || "";
-  const dist = st.ordem === "perto" && st.posicao && temPonto(l) ? `<span class="dist">${km(distKm(st.posicao, l))}</span>` : "";
+  const dist = st.ordem === "perto" && st.posicao && temPonto(l) ? `<span class="dist">${km(distKm(st.posicao, l))} · ${tempo(distKm(st.posicao, l))}</span>` : "";
   const m = marca(l);
   let selo = s === "fui" ? `<span class="selo fui">já fui${m.nota ? " · " + m.nota + "/5" : ""}</span>` : s === "esperando" ? `<span class="selo esperando">esperando pesquisa</span>` : "";
   if (!st.podeEditar && l.favorito) selo += `<span class="selo casa">favorito da casa</span>`;
@@ -352,7 +358,7 @@ function telaForm(){
 }
 function telaPost(l){
   const s = situacao(l), p = l.post || {};
-  const dist = st.posicao && temPonto(l) ? km(distKm(st.posicao, l)) + " de você" : "";
+  const dist = st.posicao && temPonto(l) ? km(distKm(st.posicao, l)) + (st.origemPosicao === "mapa" ? " do ponto marcado" : " de você") + ", " + tempo(distKm(st.posicao, l)) : "";
   const fatos = [["Comida", l.tipo], ["Bairro", l.bairro], ["Endereço", l.endereco], ["Distância", dist], ["Preço", preco(l.preco) && preco(l.preco) + (p.preco_txt ? ", " + p.preco_txt : "")], ["Fama", p.nota_publica], ["Horário", p.horario]].filter(x => x[1]);
   let h = `<div class="post-topo"><button class="link voltar" id="b-voltar">Voltar para a lista</button>
     <span class="post-botoes">${temPonto(l) ? `<button class="chip ver-mapa" id="b-ver-mapa">Ver no mapa</button>` : ""}<button class="chip" id="b-compartilhar">Compartilhar</button></span></div><article class="post">
@@ -414,19 +420,44 @@ async function compartilhar(l){
   if (navigator.share){ try { await navigator.share({ title: l.nome + " · Histórias por viver", text: texto, url }); return; } catch(e){ if (e && e.name === "AbortError") return; } }
   try { await navigator.clipboard.writeText(url); avisar("Link copiado"); } catch(_){ prompt("Copie o link:", url); }
 }
+/* ---------- Perto de mim ---------- */
+const dentroDeApp = /Instagram|FBAN|FBAV|TikTok|musical_ly|BytedanceWebview|Line\//i.test(navigator.userAgent);
+function definirPosicao(lat, lng, origem){
+  st.posicao = { lat, lng }; st.origemPosicao = origem; st.ordem = "perto"; st.localErro = ""; st.buscandoLocal = false;
+  render();
+  if (mapaPronto){
+    if (!marcaEu){ const el = document.createElement("div"); el.className = "marca-eu"; el.title = "Você"; marcaEu = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(mapa); }
+    else marcaEu.setLngLat([lng, lat]);
+    // Enquadra você e os 5 lugares mais perto.
+    const b = new maplibregl.LngLatBounds([lng, lat], [lng, lat]);
+    visiveis().filter(temPonto).slice(0, 5).forEach(l => b.extend([l.lng, l.lat]));
+    mapa.fitBounds(b, { padding: folgaMapa(), maxZoom: 15.5, duration: 900 });
+  }
+  avisar(origem === "mapa" ? "Distâncias a partir do ponto escolhido" : "Do mais perto ao mais longe de você");
+}
+function erroLocal(codigo){
+  const app = dentroDeApp ? " Você parece estar dentro do Instagram, TikTok ou outro aplicativo: abra o link no Chrome ou no Safari, que lá funciona melhor." : "";
+  if (codigo === 1) return "O navegador não deu permissão para usar a sua localização. Para liberar, toque no cadeado ou no ícone ao lado do endereço do site, permita a localização e tente de novo." + app;
+  if (codigo === 3) return "Demorou demais para achar a sua localização. Tente de novo em um lugar aberto." + app;
+  return "O aparelho não conseguiu achar a sua localização. Confira se a localização está ligada nas configurações do celular ou do computador." + app;
+}
 function pertoDeMim(){
-  if (st.ordem === "perto"){ st.ordem = "nome"; render(); return; }
-  if (!navigator.geolocation){ avisar("Este navegador não informa a localização"); return; }
-  avisar("Procurando onde você está…");
-  navigator.geolocation.getCurrentPosition(p => {
-    st.posicao = { lat: p.coords.latitude, lng: p.coords.longitude }; st.ordem = "perto"; render();
-    if (mapaPronto){
-      if (!marcaEu){ const el = document.createElement("div"); el.className = "marca-eu"; el.title = "Você"; marcaEu = new maplibregl.Marker({ element: el }).setLngLat([st.posicao.lng, st.posicao.lat]).addTo(mapa); }
-      else marcaEu.setLngLat([st.posicao.lng, st.posicao.lat]);
-      mapa.flyTo({ center:[st.posicao.lng, st.posicao.lat], zoom: 13.5 });
-    }
-    toastEl.hidden = true;
-  }, () => avisar("Não deu para saber onde você está"), { enableHighAccuracy:true, timeout:10000, maximumAge:60000 });
+  if (st.ordem === "perto"){ st.ordem = "nome"; st.localErro = ""; if (marcaEu){ marcaEu.remove(); marcaEu = null; } render(); return; }
+  if (!navigator.geolocation){ st.localErro = "Este navegador não informa a localização." + (dentroDeApp ? " Abra o link no Chrome ou no Safari." : ""); render(); return; }
+  st.buscandoLocal = true; st.localErro = ""; render();
+  const ok = p => definirPosicao(+p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5), "gps");
+  const falhou = e => { st.buscandoLocal = false; st.localErro = erroLocal(e && e.code); render(); };
+  // Primeiro com GPS preciso; se demorar ou falhar, tenta de novo do jeito simples (Wi-Fi e rede).
+  navigator.geolocation.getCurrentPosition(ok, e => {
+    if (e && e.code === 1) return falhou(e);
+    navigator.geolocation.getCurrentPosition(ok, falhou, { enableHighAccuracy:false, timeout:15000, maximumAge:300000 });
+  }, { enableHighAccuracy:true, timeout:8000, maximumAge:60000 });
+}
+function escolherNoMapa(){
+  st.marcando = "posicao"; st.localErro = "";
+  dica.textContent = "Toque no mapa onde você está"; dica.hidden = false;
+  if (celular()) altura("baixo");
+  render();
 }
 function sortear(){
   const op = visiveis().filter(l => situacao(l) !== "fui");
@@ -457,6 +488,8 @@ painel.addEventListener("click", async e => {
     case "b-ver-mapa": altura("baixo"); setTimeout(() => mapa && mapa.flyTo({ center:[l.lng, l.lat], zoom: 16, duration: 700, padding: folgaMapa() }), 340); break;
     case "b-sortear": sortear(); break;
     case "b-perto": pertoDeMim(); break;
+    case "b-perto-de-novo": st.ordem = "nome"; pertoDeMim(); break;
+    case "b-escolher-ponto": case "b-escolher-ponto2": escolherNoMapa(); break;
     case "b-sugerir": case "b-sugerir-mais": st.sugerindo = true; st.sugerido = false; render(); document.getElementById("s-nome")?.focus(); break;
     case "b-sugerir-cancelar": st.sugerindo = false; render(); break;
     case "b-fui": st.visitaEdit = { nota:0, comentario:"" }; render(); break;
